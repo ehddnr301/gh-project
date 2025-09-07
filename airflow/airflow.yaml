@@ -1,0 +1,510 @@
+# ─── Airflow 3.0.2 API Server Deployment & Service ─────────────────────────
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: airflow-api-server
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: airflow-api-server
+  template:
+    metadata:
+      labels:
+        app: airflow-api-server
+    spec:
+      serviceAccountName: airflow
+      nodeSelector:
+        kubernetes.io/hostname: "k8s-master"
+      initContainers:
+        - name: wait-for-db-migrations
+          image: ehddnr/airflow
+          imagePullPolicy: Always
+          env:
+            - name: AIRFLOW__DATABASE__SQL_ALCHEMY_CONN
+              value: "postgresql+psycopg2://airflow:airflow@postgresql:5432/airflow"
+          command: ["airflow"]
+          args: ["db", "check-migrations", "-t", "300"]
+      containers:
+        - name: airflow-api-server
+          image: ehddnr/airflow
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8080
+          env:
+            - name: AIRFLOW__CORE__EXECUTOR
+              value: "KubernetesExecutor"
+            - name: AIRFLOW__DATABASE__SQL_ALCHEMY_CONN
+              value: "postgresql+psycopg2://airflow:airflow@postgresql:5432/airflow"
+            - name: AIRFLOW__CORE__FERNET_KEY
+              value: "DUqXvUrxCytmZ95R60bG0NbLoyd-M1BpaTuBm_-ZPbs="
+            - name: AIRFLOW__CORE__LOAD_EXAMPLES
+              value: "False"
+            - name: AIRFLOW__API__SECRET_KEY
+              value: "airflow"
+            - name: AIRFLOW__API_AUTH__JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: pseudo-secret
+                  key: AIRFLOW__API_AUTH__JWT_SECRET
+            - name: AIRFLOW__KUBERNETES__NAMESPACE
+              value: "default"
+            - name: AIRFLOW__KUBERNETES__IN_CLUSTER
+              value: "true"
+            - name: AIRFLOW__KUBERNETES__DELETE_WORKER_PODS
+              value: "True"
+            - name: AIRFLOW__KUBERNETES__WORKER_PODS_CREATION_BATCH_SIZE
+              value: "1"
+            - name: AIRFLOW__KUBERNETES_EXECUTOR__WORKER_SERVICE_ACCOUNT_NAME
+              value: "airflow"
+            - name: AIRFLOW__CORE__EXECUTION_API_SERVER_URL
+              value: "http://airflow-api-server:8080/execution/"
+            - name: AIRFLOW__WEBSERVER__SECRET_KEY
+              value: "airflow"
+            - name: AIRFLOW__WEBSERVER__EXPOSE_CONFIG
+              value: "False"
+            - name: AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS
+              value: "admin:admin"
+            - name: AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE
+              value: "/opt/airflow/simple_auth_manager_passwords.json.generated"
+            - name: AIRFLOW__CORE__DAGS_FOLDER
+              value: "/opt/airflow/dags"
+            - name: AIRFLOW__CORE__PLUGINS_FOLDER
+              value: "/opt/airflow/plugins"
+            - name: AIRFLOW__LOGGING__BASE_LOG_FOLDER
+              value: "/opt/airflow/logs"
+            - name: AIRFLOW__LOGGING__REMOTE_LOGGING
+              value: "True"
+            - name: AIRFLOW__LOGGING__REMOTE_BASE_LOG_FOLDER
+              value: "s3://airflow/logs"
+            - name: AIRFLOW__LOGGING__REMOTE_LOG_CONN_ID
+              value: "s3_logs"
+            - name: AIRFLOW_CONN_S3_LOGS
+              value: "s3://minioadmin:minioadmin@?endpoint_url=http%3A%2F%2Fminio%3A9000"
+            - name: AIRFLOW__KUBERNETES__POD_TEMPLATE_FILE
+              value: "/opt/airflow/pod_template.yaml"
+            - name: AIRFLOW__SCHEDULER__CREATE_CRON_DATA_INTERVALS
+              value: "True"
+          volumeMounts:
+            - name: dags
+              mountPath: /opt/airflow/dags
+            - name: pod-template
+              mountPath: /opt/airflow/pod_template.yaml
+              subPath: pod_template.yaml
+          command: ["airflow"]
+          args: ["api-server"]
+        - name: git-sync
+          image: registry.k8s.io/git-sync/git-sync:v4.2.0
+          env:
+            # deprecated → use GITSYNC_*
+            - name: GITSYNC_REPO
+              value: https://github.com/ehddnr301/temp-dags
+            - name: GITSYNC_BRANCH
+              value: master
+            # 동기화 대상 루트 디렉토리 (Airflow가 바라보는 dags_folder와 동일하게)
+            - name: GITSYNC_ROOT
+              value: /opt/airflow/dags
+            # 체크아웃된 내용을 최상위에 풀기
+            - name: GITSYNC_DEST
+              value: "."
+            # 동기화 주기 (30초)
+            - name: GITSYNC_PERIOD
+              value: "30s"
+          volumeMounts:
+            - name: dags
+              mountPath: /opt/airflow/dags
+          securityContext:
+            runAsUser: 65533
+      volumes:
+        - name: dags
+          emptyDir: {}
+        - name: pod-template
+          configMap:
+            name: airflow-pod-template
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: airflow-scheduler
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: airflow-scheduler
+  template:
+    metadata:
+      labels:
+        app: airflow-scheduler
+    spec:
+      serviceAccountName: airflow
+      nodeSelector:
+        kubernetes.io/hostname: "k8s-master"
+      initContainers:
+        - name: wait-for-db-migrations
+          image: ehddnr/airflow
+          imagePullPolicy: Always
+          env:
+            - name: AIRFLOW__DATABASE__SQL_ALCHEMY_CONN
+              value: "postgresql+psycopg2://airflow:airflow@postgresql:5432/airflow"
+          command: ["airflow"]
+          args: ["db", "check-migrations", "-t", "300"]
+      containers:
+        - name: airflow-scheduler
+          image: ehddnr/airflow
+          imagePullPolicy: Always
+          env:
+            - name: AIRFLOW__CORE__EXECUTOR
+              value: "KubernetesExecutor"
+            - name: AIRFLOW__DATABASE__SQL_ALCHEMY_CONN
+              value: "postgresql+psycopg2://airflow:airflow@postgresql:5432/airflow"
+            - name: AIRFLOW__CORE__FERNET_KEY
+              value: "DUqXvUrxCytmZ95R60bG0NbLoyd-M1BpaTuBm_-ZPbs="
+            - name: AIRFLOW__CORE__LOAD_EXAMPLES
+              value: "False"
+            - name: AIRFLOW__API_AUTH__JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: pseudo-secret
+                  key: AIRFLOW__API_AUTH__JWT_SECRET
+            - name: AIRFLOW__KUBERNETES__NAMESPACE
+              value: "default"
+            - name: AIRFLOW__KUBERNETES__IN_CLUSTER
+              value: "true"
+            - name: AIRFLOW__KUBERNETES__DELETE_WORKER_PODS
+              value: "True"
+            - name: AIRFLOW__KUBERNETES__WORKER_PODS_CREATION_BATCH_SIZE
+              value: "1"
+            - name: AIRFLOW__KUBERNETES_EXECUTOR__WORKER_SERVICE_ACCOUNT_NAME
+              value: "airflow"
+            - name: AIRFLOW__CORE__EXECUTION_API_SERVER_URL
+              value: "http://airflow-api-server:8080/execution/"
+            - name: AIRFLOW__CORE__DAGS_FOLDER
+              value: "/opt/airflow/dags/temp-dags"
+            - name: AIRFLOW__CORE__PLUGINS_FOLDER
+              value: "/opt/airflow/plugins"
+            - name: AIRFLOW__LOGGING__BASE_LOG_FOLDER
+              value: "/opt/airflow/logs"
+            - name: AIRFLOW__LOGGING__REMOTE_LOGGING
+              value: "True"
+            - name: AIRFLOW__LOGGING__REMOTE_BASE_LOG_FOLDER
+              value: "s3://airflow/logs"
+            - name: AIRFLOW__LOGGING__REMOTE_LOG_CONN_ID
+              value: "s3_logs"
+            - name: AIRFLOW_CONN_S3_LOGS
+              value: "s3://minioadmin:minioadmin@?endpoint_url=http%3A%2F%2Fminio%3A9000"
+            - name: AIRFLOW__KUBERNETES_EXECUTOR__POD_TEMPLATE_FILE
+              value: "/opt/airflow/pod_template.yaml"
+            - name: AIRFLOW__KUBERNETES__POD_TEMPLATE_FILE
+              value: "/opt/airflow/pod_template.yaml"
+            - name: AIRFLOW__SCHEDULER__CREATE_CRON_DATA_INTERVALS
+              value: "True"
+          volumeMounts:
+            - name: dags
+              mountPath: /opt/airflow/dags
+            - name: pod-template
+              mountPath: /opt/airflow/pod_template.yaml
+              subPath: pod_template.yaml
+          command: ["airflow"]
+          args: ["scheduler"]
+        - name: git-sync
+          image: registry.k8s.io/git-sync/git-sync:v4.2.0
+          imagePullPolicy: Always
+          env:
+            # deprecated → use GITSYNC_*
+            - name: GITSYNC_REPO
+              value: https://github.com/ehddnr301/temp-dags
+            - name: GITSYNC_BRANCH
+              value: master
+            # 동기화 대상 루트 디렉토리 (Airflow가 바라보는 dags_folder와 동일하게)
+            - name: GITSYNC_ROOT
+              value: /opt/airflow/dags
+            # 체크아웃된 내용을 최상위에 풀기
+            - name: GITSYNC_DEST
+              value: "."
+            # 동기화 주기 (30초)
+            - name: GITSYNC_PERIOD
+              value: "30s"
+          volumeMounts:
+            - name: dags
+              mountPath: /opt/airflow/dags
+          securityContext:
+            runAsUser: 65533
+      volumes:
+        - name: dags
+          emptyDir: {}
+        - name: pod-template
+          configMap:
+            name: airflow-pod-template
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: airflow-trigger
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: airflow-trigger
+  template:
+    metadata:
+      labels:
+        app: airflow-trigger
+    spec:
+      serviceAccountName: airflow
+      nodeSelector:
+        kubernetes.io/hostname: "k8s-master"
+      initContainers:
+        - name: wait-for-db-migrations
+          image: ehddnr/airflow
+          imagePullPolicy: Always
+          env:
+            - name: AIRFLOW__DATABASE__SQL_ALCHEMY_CONN
+              value: "postgresql+psycopg2://airflow:airflow@postgresql:5432/airflow"
+          command: ["airflow"]
+          args: ["db", "check-migrations", "-t", "300"]
+      containers:
+        - name: airflow-trigger
+          image: ehddnr/airflow
+          imagePullPolicy: Always
+          env:
+            - name: AIRFLOW__CORE__EXECUTOR
+              value: "KubernetesExecutor"
+            - name: AIRFLOW__DATABASE__SQL_ALCHEMY_CONN
+              value: "postgresql+psycopg2://airflow:airflow@postgresql:5432/airflow"
+            - name: AIRFLOW__CORE__FERNET_KEY
+              value: "DUqXvUrxCytmZ95R60bG0NbLoyd-M1BpaTuBm_-ZPbs="
+            - name: AIRFLOW__CORE__LOAD_EXAMPLES
+              value: "False"
+            - name: AIRFLOW__API_AUTH__JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: pseudo-secret
+                  key: AIRFLOW__API_AUTH__JWT_SECRET
+            - name: AIRFLOW__KUBERNETES__NAMESPACE
+              value: "default"
+            - name: AIRFLOW__KUBERNETES__IN_CLUSTER
+              value: "true"
+            - name: AIRFLOW__KUBERNETES__DELETE_WORKER_PODS
+              value: "True"
+            - name: AIRFLOW__KUBERNETES__WORKER_PODS_CREATION_BATCH_SIZE
+              value: "1"
+            - name: AIRFLOW__KUBERNETES_EXECUTOR__WORKER_SERVICE_ACCOUNT_NAME
+              value: "airflow"
+            - name: AIRFLOW__CORE__EXECUTION_API_SERVER_URL
+              value: "http://airflow-api-server:8080/execution/"
+            - name: AIRFLOW__CORE__DAGS_FOLDER
+              value: "/opt/airflow/dags/temp-dags"
+            - name: AIRFLOW__CORE__PLUGINS_FOLDER
+              value: "/opt/airflow/plugins"
+            - name: AIRFLOW__LOGGING__BASE_LOG_FOLDER
+              value: "/opt/airflow/logs"
+            - name: AIRFLOW__LOGGING__REMOTE_LOGGING
+              value: "True"
+            - name: AIRFLOW__LOGGING__REMOTE_BASE_LOG_FOLDER
+              value: "s3://airflow/logs"
+            - name: AIRFLOW__LOGGING__REMOTE_LOG_CONN_ID
+              value: "s3_logs"
+            - name: AIRFLOW_CONN_S3_LOGS
+              value: "s3://minioadmin:minioadmin@?endpoint_url=http%3A%2F%2Fminio%3A9000"
+            - name: AIRFLOW__KUBERNETES__POD_TEMPLATE_FILE
+              value: "/opt/airflow/pod_template.yaml"
+            - name: AIRFLOW__SCHEDULER__CREATE_CRON_DATA_INTERVALS
+              value: "True"
+          volumeMounts:
+            - name: dags
+              mountPath: /opt/airflow/dags
+            - name: pod-template
+              mountPath: /opt/airflow/pod_template.yaml
+              subPath: pod_template.yaml
+          command: ["airflow"]
+          args: ["triggerer"]
+        - name: git-sync
+          image: registry.k8s.io/git-sync/git-sync:v4.2.0
+          imagePullPolicy: Always
+          env:
+            # deprecated → use GITSYNC_*
+            - name: GITSYNC_REPO
+              value: https://github.com/ehddnr301/temp-dags
+            - name: GITSYNC_BRANCH
+              value: master
+            # 동기화 대상 루트 디렉토리 (Airflow가 바라보는 dags_folder와 동일하게)
+            - name: GITSYNC_ROOT
+              value: /opt/airflow/dags
+            # 체크아웃된 내용을 최상위에 풀기
+            - name: GITSYNC_DEST
+              value: "."
+            # 동기화 주기 (30초)
+            - name: GITSYNC_PERIOD
+              value: "30s"
+          volumeMounts:
+            - name: dags
+              mountPath: /opt/airflow/dags
+          securityContext:
+            runAsUser: 65533
+      volumes:
+        - name: dags
+          emptyDir: {}
+        - name: pod-template
+          configMap:
+            name: airflow-pod-template
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: airflow-dag-processor
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: airflow-dag-processor
+  template:
+    metadata:
+      labels:
+        app: airflow-dag-processor
+    spec:
+      serviceAccountName: airflow
+      nodeSelector:
+        kubernetes.io/hostname: "k8s-master"
+      initContainers:
+        - name: wait-for-db-migrations
+          image: ehddnr/airflow
+          imagePullPolicy: Always
+          env:
+            - name: AIRFLOW__DATABASE__SQL_ALCHEMY_CONN
+              value: "postgresql+psycopg2://airflow:airflow@postgresql:5432/airflow"
+          command: ["airflow"]
+          args: ["db", "check-migrations", "-t", "300"]
+      containers:
+        - name: airflow-dag-processor
+          image: ehddnr/airflow
+          imagePullPolicy: Always
+          env:
+            - name: AIRFLOW__CORE__EXECUTOR
+              value: "KubernetesExecutor"
+            - name: AIRFLOW__DATABASE__SQL_ALCHEMY_CONN
+              value: "postgresql+psycopg2://airflow:airflow@postgresql:5432/airflow"
+            - name: AIRFLOW__CORE__FERNET_KEY
+              value: "DUqXvUrxCytmZ95R60bG0NbLoyd-M1BpaTuBm_-ZPbs="
+            - name: AIRFLOW__CORE__LOAD_EXAMPLES
+              value: "False"
+            - name: AIRFLOW__API_AUTH__JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: pseudo-secret
+                  key: AIRFLOW__API_AUTH__JWT_SECRET
+            - name: AIRFLOW__KUBERNETES__NAMESPACE
+              value: "default"
+            - name: AIRFLOW__KUBERNETES__IN_CLUSTER
+              value: "true"
+            - name: AIRFLOW__KUBERNETES__DELETE_WORKER_PODS
+              value: "True"
+            - name: AIRFLOW__KUBERNETES__WORKER_PODS_CREATION_BATCH_SIZE
+              value: "1"
+            - name: AIRFLOW__KUBERNETES_EXECUTOR__WORKER_SERVICE_ACCOUNT_NAME
+              value: "airflow"
+            - name: AIRFLOW__CORE__EXECUTION_API_SERVER_URL
+              value: "http://airflow-api-server:8080/execution/"
+            - name: AIRFLOW__CORE__DAGS_FOLDER
+              value: "/opt/airflow/dags/temp-dags"
+            - name: AIRFLOW__CORE__PLUGINS_FOLDER
+              value: "/opt/airflow/plugins"
+            - name: AIRFLOW__LOGGING__BASE_LOG_FOLDER
+              value: "/opt/airflow/logs"
+            - name: AIRFLOW__LOGGING__REMOTE_LOGGING
+              value: "True"
+            - name: AIRFLOW__LOGGING__REMOTE_BASE_LOG_FOLDER
+              value: "s3://airflow/logs"
+            - name: AIRFLOW__LOGGING__REMOTE_LOG_CONN_ID
+              value: "s3_logs"
+            - name: AIRFLOW_CONN_S3_LOGS
+              value: "s3://minioadmin:minioadmin@?endpoint_url=http%3A%2F%2Fminio%3A9000"
+            - name: AIRFLOW__KUBERNETES__POD_TEMPLATE_FILE
+              value: "/opt/airflow/pod_template.yaml"
+          volumeMounts:
+            - name: dags
+              mountPath: /opt/airflow/dags
+            - name: pod-template
+              mountPath: /opt/airflow/pod_template.yaml
+              subPath: pod_template.yaml
+          command: ["airflow"]
+          args: ["dag-processor"]
+        - name: git-sync
+          image: registry.k8s.io/git-sync/git-sync:v4.2.0
+          env:
+            # deprecated → use GITSYNC_*
+            - name: GITSYNC_REPO
+              value: https://github.com/ehddnr301/temp-dags
+            - name: GITSYNC_BRANCH
+              value: master
+            # 동기화 대상 루트 디렉토리 (Airflow가 바라보는 dags_folder와 동일하게)
+            - name: GITSYNC_ROOT
+              value: /opt/airflow/dags
+            # 체크아웃된 내용을 최상위에 풀기
+            - name: GITSYNC_DEST
+              value: "."
+            # 동기화 주기 (30초)
+            - name: GITSYNC_PERIOD
+              value: "30s"
+          volumeMounts:
+            - name: dags
+              mountPath: /opt/airflow/dags
+          securityContext:
+            runAsUser: 65533
+      volumes:
+        - name: dags
+          emptyDir: {}
+        - name: pod-template
+          configMap:
+            name: airflow-pod-template
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: airflow-api-server
+  namespace: default
+spec:
+  type: NodePort
+  ports:
+    - port: 8080
+      targetPort: 8080
+      nodePort: 30022
+  selector:
+    app: airflow-api-server
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: airflow-scheduler
+  namespace: default
+spec:
+  ports:
+    - port: 8974
+  selector:
+    app: airflow-scheduler
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: airflow-trigger
+  namespace: default
+spec:
+  ports:
+    - port: 8975
+  selector:
+    app: airflow-trigger
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: airflow-dag-processor
+  namespace: default
+spec:
+  ports:
+    - port: 8976
+  selector:
+    app: airflow-dag-processor

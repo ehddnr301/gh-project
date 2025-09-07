@@ -1,0 +1,129 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: airflow-pod-template
+data:
+  pod_template.yaml: |
+    apiVersion: v1
+    kind: Pod
+    metadata:
+      labels:
+        component: airflow-worker
+    spec:
+      restartPolicy: Never
+      serviceAccountName: airflow
+      initContainers:
+        - name: git-sync
+          image: registry.k8s.io/git-sync/git-sync:v4.2.0
+          env:
+            - name: GITSYNC_REPO
+              value: https://github.com/ehddnr301/temp-dags
+            - name: GITSYNC_BRANCH
+              value: master
+            - name: GITSYNC_ROOT
+              value: /opt/airflow/dags
+            - name: GITSYNC_DEST
+              value: "."
+            - name: GITSYNC_ONE_TIME
+              value: "true"
+          volumeMounts:
+            - name: dags
+              mountPath: /opt/airflow/dags
+          securityContext:
+            runAsUser: 65533
+      containers:
+        - name: base          # Airflow가 요구하는 이름
+          image: ehddnr/airflow
+          imagePullPolicy: Always
+          env:
+            - name: AIRFLOW__CORE__DAGS_FOLDER
+              value: "/opt/airflow/dags/temp-dags"
+            - name: AIRFLOW__CORE__EXECUTION_API_SERVER_URL
+              value: "http://airflow-api-server:8080/execution/"
+            - name: AIRFLOW__SCHEDULER__CREATE_CRON_DATA_INTERVALS
+              value: "True"
+            - name: AIRFLOW__API_AUTH__JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: pseudo-secret
+                  key: AIRFLOW__API_AUTH__JWT_SECRET
+            - name: AIRFLOW__LOGGING__REMOTE_LOGGING
+              value: "True"
+            - name: AIRFLOW__LOGGING__REMOTE_BASE_LOG_FOLDER
+              value: "s3://airflow/logs"
+            - name: AIRFLOW__LOGGING__REMOTE_LOG_CONN_ID
+              value: "s3_logs"
+            - name: AIRFLOW_CONN_S3_LOGS
+              value: "s3://minioadmin:minioadmin@?endpoint_url=http%3A%2F%2Fminio%3A9000"
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: pseudo-secret
+                  key: MINIO_ROOT_USER
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: pseudo-secret
+                  key: MINIO_ROOT_PASSWORD
+            - name: AWS_ENDPOINT_URL
+              value: "http://minio:9000"
+            - name: AWS_ALLOW_HTTP
+              value: "true"
+            - name: AWS_CONDITIONAL_PUT
+              value: "etag"
+            - name: DELTA_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: pseudo-secret
+                  key: DELTA_BUCKET
+            - name: DELTA_TABLE_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: pseudo-secret
+                  key: DELTA_TABLE_NAME
+            - name: MINIO_SECURE
+              valueFrom:
+                secretKeyRef:
+                  name: pseudo-secret
+                  key: MINIO_SECURE
+            - name: TRINO_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: pseudo-secret
+                  key: TRINO_HOST
+            - name: TRINO_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: pseudo-secret
+                  key: TRINO_PORT
+            - name: TRINO_USER
+              valueFrom:
+                secretKeyRef:
+                  name: pseudo-secret
+                  key: TRINO_USER
+            - name: TRINO_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: pseudo-secret
+                  key: TRINO_PASSWORD
+            - name: TRINO_CATALOG
+              valueFrom:
+                secretKeyRef:
+                  name: pseudo-secret
+                  key: TRINO_CATALOG
+            - name: TRINO_SCHEMA
+              valueFrom:
+                secretKeyRef:
+                  name: pseudo-secret
+                  key: TRINO_SCHEMA
+            - name: GITHUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: pseudo-secret
+                  key: GITHUB_TOKEN
+          volumeMounts:
+            - name: dags
+              mountPath: /opt/airflow/dags
+      volumes:
+        - name: dags
+          emptyDir: {}
