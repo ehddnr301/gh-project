@@ -1,0 +1,130 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: trino-config
+data:
+  config.properties: |
+    coordinator=true
+    node-scheduler.include-coordinator=true
+    http-server.http.port=8080
+    discovery.uri=http://localhost:8080
+    http-server.authentication.type=PASSWORD
+    http-server.authentication.allow-insecure-over-http=true
+    internal-communication.shared-secret=mysecret123
+    query.max-memory-per-node=2GB
+    query.max-memory=6GB
+    memory.heap-headroom-per-node=1GB
+    spill-enabled=true
+    spiller-spill-path=/tmp/trino/spill
+
+  node.properties: |
+    node.environment=kubernetes
+    node.data-dir=/tmp/trino
+  jvm.config: |
+    -server
+    -Xmx4G
+    -XX:InitialRAMPercentage=80
+    -XX:MaxRAMPercentage=80
+    -XX:G1HeapRegionSize=32M
+    -XX:+ExplicitGCInvokesConcurrent
+    -XX:+HeapDumpOnOutOfMemoryError
+    -XX:+ExitOnOutOfMemoryError
+    -XX:-OmitStackTraceInFastThrow
+    -XX:ReservedCodeCacheSize=512M
+    -XX:PerMethodRecompilationCutoff=10000
+    -XX:PerBytecodeRecompilationCutoff=10000
+    -XX:+UnlockDiagnosticVMOptions
+    -XX:G1NumCollectionsKeepPinned=10000000
+    -Djdk.attach.allowAttachSelf=true
+    -Djdk.nio.maxCachedBufferSize=2000000
+  password-authenticator.properties: |
+    password-authenticator.name=file
+    file.password-file=/etc/trino/password.db
+  password.db: |
+    admin:$2y$10$DuxqfuVZ8JYmjG8jKJZjde8wJN3/0zVs5/LSVFQl1FzF9f8M4n.AC
+  
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: trino-catalog-delta
+data:
+  # /etc/trino/catalog/delta.properties 로 마운트됩니다
+  delta.properties: |
+    connector.name=delta_lake
+    hive.metastore=file
+    hive.metastore.catalog.dir=/tmp/hive
+    hive.s3.aws-access-key=minioadmin
+    hive.s3.aws-secret-key=minioadmin
+    hive.s3.endpoint=http://minio:9000
+    hive.s3.path-style-access=true
+    hive.s3.ssl.enabled=false
+    # Delta Lake 동시 쓰기 방지 설정 (필요시 true로)
+    delta.enable-non-concurrent-writes=true
+    # register_table 프로시저 활성화
+    delta.register-table-procedure.enabled=true
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: trino
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: trino
+  template:
+    metadata:
+      labels:
+        app: trino
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: "k8s-master"
+      containers:
+      - name: trino
+        # LTS 버전으로 변경 (Java 21)
+        image: trinodb/trino:449
+        ports:
+        - containerPort: 8080
+        env:
+        - name: MINIO_ENDPOINT
+          # MinIO 서비스 호스트와 포트
+          value: "http://minio:9000"
+        - name: MINIO_ACCESS_KEY
+          valueFrom:
+            secretKeyRef:
+              name: pseudo-secret
+              key: MINIO_ROOT_USER
+        - name: MINIO_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: pseudo-secret
+              key: MINIO_ROOT_PASSWORD
+        volumeMounts:
+        - name: config
+          mountPath: /etc/trino
+        - name: catalog
+          mountPath: /etc/trino/catalog
+      volumes:
+      - name: config
+        configMap:
+          name: trino-config
+      - name: catalog
+        configMap:
+          name: trino-catalog-delta
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: trino
+spec:
+  type: NodePort
+  selector:
+    app: trino
+  ports:
+  - name: http
+    port: 8080
+    targetPort: 8080
+    nodePort: 30819

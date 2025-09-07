@@ -1,0 +1,51 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: superset-duckdb
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: superset-duckdb
+  template:
+    metadata:
+      labels:
+        app: superset-duckdb
+    spec:
+      containers:
+        - name: superset
+          image: ehddnr/superset
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8088
+          env:
+            - name: SUPERSET_SECRET_KEY
+              value: "DckgfAAtF7hZGh1uRnSy/zpTgD916/7jSKaJw/J8AhFGPA8bzOBUefwo"
+            - name: AWS_REGION
+              value: "us-east-1"
+            - name: DUCKDB_S3_ENDPOINT
+              value: "minio:9000"
+            - name: AWS_ACCESS_KEY_ID
+              value: "minioadmin"
+            - name: AWS_SECRET_ACCESS_KEY
+              value: "minioadmin"
+            - name: DUCKDB_S3_USE_SSL
+              value: "false"
+            - name: DUCKDB_S3_URL_STYLE
+              value: "path"
+
+---
+# 4) Superset Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: superset-duckdb
+spec:
+  type: NodePort
+  selector:
+    app: superset-duckdb
+  ports:
+    - name: http
+      port: 8088
+      targetPort: 8088
+      nodePort: 30880

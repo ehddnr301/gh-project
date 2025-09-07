@@ -1,0 +1,46 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: superset-init
+spec:
+  template:
+    spec:
+      containers:
+        - name: superset-init
+          image: ehddnr/superset
+          imagePullPolicy: Always
+          command:
+            - /bin/bash
+            - -c
+            - |
+              echo "Waiting for database to be ready..."
+              sleep 30
+              echo "Creating admin user..."
+              superset fab create-admin \
+                --username admin \
+                --firstname Superset \
+                --lastname Admin \
+                --email admin@superset.com \
+                --password mypassword
+              echo "Upgrading database..."
+              superset db upgrade
+              echo "Initializing Superset..."
+              superset init
+              echo "Initialization complete!"
+          env:
+            - name: SUPERSET_SECRET_KEY
+              value: "DckgfAAtF7hZGh1uRnSy/zpTgD916/7jSKaJw/J8AhFGPA8bzOBUefwo"
+            - name: s3_region
+              value: "us-east-1"
+            - name: s3_url_style
+              value: "path"
+            - name: s3_endpoint
+              value: "minio:9000"
+            - name: s3_access_key_id
+              value: "minioadmin"
+            - name: s3_secret_access_key
+              value: "minioadmin"
+            - name: s3_use_ssl
+              value: "false"
+      restartPolicy: Never
+  backoffLimit: 3 
